@@ -8,6 +8,7 @@ members = [
     "day1",
     "day2",
     "day3",
+    "day4",
 ]
 
 [[package]]
@@ -90,6 +91,23 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "groq", specifier = ">=1.7.0" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
+]
+
+[[package]]
+name = "day4"
+version = "0.1.0"
+source = { editable = "week1/day4" }
+dependencies = [
+    { name = "groq" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "groq", specifier = ">=1.7.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
 
