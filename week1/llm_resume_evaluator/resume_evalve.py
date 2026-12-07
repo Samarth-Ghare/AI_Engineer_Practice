@@ -1,12 +1,15 @@
-
 import json
 import os
+import time
+import csv
 
 from pathlib import Path
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from groq import Groq
 from dotenv import load_dotenv
-import fitz
+
+from pypdf import PdfReader
+from docx import Document
 # 1. Load API Key
 
 load_dotenv()
@@ -18,9 +21,6 @@ if not my_api_key:
         "API key not found in environment variables."
     )
 
-
-
-
 # 2. Initialize Groq Client
 
 client = Groq(api_key=my_api_key)
@@ -28,316 +28,314 @@ client = Groq(api_key=my_api_key)
 model = "openai/gpt-oss-120b"
 role = "user"
 
-# 3. Create Pydantic Models
+job_description = """
+Objectives of this role
+Work across the full stack, building highly scalable distributed solutions that enable positive user experiences and measurable business growth
+Develop new features and infrastructure in support of rapidly emerging business and project requirements
+Assume leadership of new projects, from conceptualization to deployment
+Ensure application performance, uptime, and scale, and maintain high standards for code quality and application design
+Work with agile development methodologies, adhering to best practices and pursuing continued learning opportunities
+Responsibilities
+Participate in all aspects of agile software development, including design, implementation, and deployment
+Architect and provide guidance on building end-to-end systems optimized for speed and scale
+Work primarily in Ruby, Java/JRuby, React, and JavaScript
+Engage with inspiring designers and front-end engineers, and collaborate with leading back-end engineers to create reliable APIs
+Collaborate across time zones via Slack, GitHub comments, documents, and frequent videoconferences
+Required skills and qualifications
+At least one year of experience in building large-scale software applications
+Experience in building web applications
+Experience in designing and integrating RESTful APIs
+Knowledge of Ruby, Java/JRuby, React, and JavaScript
+Excellent debugging and optimization skills
+Experience in unit/integration testing
+Preferred skills and qualifications
+Bachelor’s degree (or equivalent) in computer science, information technology, or engineering
+Interest in learning new tools, languages, workflows, and philosophies
+Professional certification"""
 
-class HRRequirements(BaseModel):
+
+class JobD(BaseModel):
     required_skills: list[str]
-    min_experience_years: float
-    required_education: str
-    required_projects: list[str]
+    preferred_skills: list[str]
+    minimum_experience: float | None
+    education_requirements: list[str] 
+    responsibilities: list[str]
+    
+jobd_schema = JobD.model_json_schema()
 
+system_prompt = f"""
+You are an expert HR assistant.
 
-class Resume(BaseModel):
-    candidate_name: str
-    email: str
-    phone_number: str
-    education: str
-    experience_years: float
-    skills: list[str]
-    projects: list[str]
+Your job is to analyze job descriptions and extract
+structured information from them.
+
+Return ONLY valid JSON matching this schema:
+
+{jobd_schema}
+IMPORTANT:
+Do NOT return the schema itself.
+Do NOT return fields like "properties", "title" or "type".
+Fill the schema with actual information extracted from the job description.
+
+If minimum experience is not mentioned, return null.
+If information for a list is missing, return an empty list.
+Do not invent information.
+"""
+
+user_prompt = f"""
+Analyze the following job description:
+
+{job_description}"""
+
+message_system = {"role": "system", "content": system_prompt}
+message_user = {"role": "user", "content": user_prompt}
+response_format = { "type": "json_object" }
+
+messages = [message_system, message_user]
+response = client.chat.completions.create(
+    model=model,    
+    messages=messages,
+    response_format=response_format)
+
+answer = response.choices[0].message.content
+# print(answer)
+raw_json = answer
+
+import json
+job_data = json.loads(raw_json)
+
+job = JobD(**job_data)
+
+print("Required Skills:", job.required_skills)
+print("Education Requirements:", job.education_requirements)
+print("Minimum Experience:", job.minimum_experience)
 
 
 class MatchResult(BaseModel):
-    matched_skills: list[str]
-    missing_skills: list[str]
-    experience_match: bool
-    education_match: bool
-    project_match: bool
+    score: float
+    details: dict
+    
+
+class Experience(BaseModel):
+    Company: str | None = None
+    role: str | None = None
+    duration: str | None = None
+    description: str | None = None
+    skills_used: list[str] = []
+    
+    
+    
+class Resume(BaseModel):
+    name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    education: list[str] = []
+    experience: list[Experience] = []
+    skills: list[str] = []
+    total_exp_yrs: float | None = None
+    projects: list[str] = []
+    certifications: list[str] = []
+    
+resume_schema = Resume.model_json_schema()
+
+def final_score(job, resume):
+    match_schema = MatchResult.model_json_schema()
+    prompt = f"""
+    You are an expert HR recruiter.
+    compare the candidate's resume: {resume.model_dump_json(indent=2)} with the job description
+    JOB Description : {job.model_dump_json(indent=2)}and provide a score between 0 and 100.
+    The score should be based on how well the candidate's skills, experience, and qualifications match the requirements of the job description.
+    
+    {match_schema}
+    
+    Give me:
+    1. Candidate name
+    2. Matching Skills
+    3. Missing Skills
+    4. Matching Experience
+    5. Overall Score (0-100)
+    6. a Short final verdict on the candidate's suitability for the role.
+    7. Return ONLY valid JSON matching this schema.
+    keep the response concise and easy to read.
+    """
+    
+    message = {
+        "role": "user",
+        "content": prompt
+    }
+    messages = [message]
+    response_format = {"type": "json_object"}
+    response = client.chat.completions.create(model = model, messages = messages, response_format=response_format)
+    data = json.loads(response.choices[0].message.content)
+    return MatchResult(**data)
+
+from pypdf import PdfReader
+from docx import Document
+
+def read_pdf(file_path):
+    """
+    Reads a PDF file and returns its text content.
+    """
+    text = ""
+    pdf_reader = PdfReader(file_path)
+    for page in pdf_reader.pages:
+        page_text = page.extract_text()
+        if page_text:
+            text += page_text + "\n"    
+    return text
+
+def read_docx(file_path):
+    """
+    Reads a DOCX file and returns its text content.
+    """
+    doc = Document(file_path)
+    text = ""
+    for para in doc.paragraphs:
+        if para.text.strip():
+            text += para.text + "\n"
+    
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                if cell.text.strip():
+                    text += cell.text + "\n"
+    return text
+
+def read_resume(file_path):
+    if file_path.suffix.lower() == ".pdf":
+        return read_pdf(file_path)
+    elif file_path.suffix.lower() == ".docx":
+        return read_docx(file_path)
+    else:
+        return None
+
+def parse_resume(resume_text):
+    system_prompt = f"""
+    You are an expert resume parser.
+
+    Extract information from the resume based on its meaning,
+    not only based on exact section headings.
 
+    Different resumes may use different headings.
 
-# 4. Create HR Requirements
+    For example:
+    - Experience
+    - Professional Experience
+    - Work History
+    - Employment
+    - Internships
 
-hr_data = {
-    "required_skills": [
-        "Python",
-        "Machine Learning",
-        "NLP",
-        "FastAPI",
-        "SQL"
-    ],
-    "min_experience_years": 1,
-    "required_education": "B.Tech Computer Science",
-    "required_projects": [
-        "AI or Machine Learning projects"
-    ]
-}
+    These may all contain relevant experience.
 
-hr = HRRequirements(**hr_data)
+    Skills may also appear in the skills section, work experience,
+    internships or projects.
 
+    Return ONLY valid JSON matching this schema:
 
-# 5. Generate JSON Schemas
+    {resume_schema}
+    """
+    user_prompt = f""" 
+    parse the following resume:
+    
+    {resume_text}
+    """
+    
+    message_system = {"role": "system", "content": system_prompt}
+    
+    message_user = {
+        "role": "user",
+        "content": user_prompt
+    }
+    
+    messages = [message_system, message_user]
+    response_format = { "type": "json_object" }
+    
+    response = client.chat.completions.create(
+        model=model,    
+        messages=messages,
+        response_format=response_format)
+    raw_output = response.choices[0].message.content
+    data = json.loads(raw_output)
+    resume = Resume(**data)
+    return resume
 
-schema = Resume.model_json_schema()
+resume_folder = Path("resumes")
+all_results = []
+for file_path in resume_folder.iterdir():
+    if file_path.suffix.lower() not in [".pdf", ".docx"]:
+        continue
+    print(f"Processing resume: {file_path.name}")
+    resume_text = read_resume(file_path)
+    parsed_resume = parse_resume(resume_text)
+    time.sleep(5)
+    result = final_score(job, parsed_resume)
+    time.sleep(5)
+    print(f"Score for {file_path.name}: {result.score}")
+    
+            
+            
+    all_results.append({
+        "file_name": file_path.name,
+        "score": result.score,
+        "details": result.details
+        })
 
-match_schema = MatchResult.model_json_schema()
+all_results.sort(key=lambda candidate: candidate["score"], reverse=True)
+            
+top_2_candidates = all_results[:2]
+worst_2_candidates = all_results[-2:]
 
-response_format = {
-    "type": "json_object"
-}
 
-# 6. Read Resume PDF
-resume_path = Path(
-    r"C:\Users\Samarth\AI_Engineer\week1\mini_project\Samarth_Ghare_AI_Engineer_Resume.pdf"
-)
+# Print Top 2 Candidates
 
-if not resume_path.exists():
-    raise FileNotFoundError(
-        f"Resume file not found at {resume_path}"
-    )
+print("\n========== TOP 2 CANDIDATES ==========")
 
-document = fitz.open(resume_path)
+for candidate in top_2_candidates:
 
-resume_text = ""
+    print("\nResume:", candidate["file_name"])
 
-for page in document:
-    resume_text += page.get_text() + "\n"
+    print("Score:", candidate["score"])
 
-document.close()
+    print("Details:", candidate["details"])
 
 
-# 7. FIRST GROQ API CALL
-#    Extract Resume Information
+# Print Worst 2 Candidates
 
+print("\n========== WORST 2 CANDIDATES ==========")
 
-system_prompt = f"""
-You are an expert resume information extraction system.
+for candidate in worst_2_candidates:
 
-Extract candidate information from the given resume.
+    print("\nResume:", candidate["file_name"])
 
-Instructions:
+    print("Score:", candidate["score"])
 
-1. Extract candidate name.
-2. Extract email and phone number.
-3. Extract education.
-4. Extract total professional experience in years.
-5. Extract all relevant skills.
-6. Extract projects.
-7. Do not invent missing information.
-8. If information is unavailable, use:
-   - Empty string for text.
-   - 0 for experience.
-   - Empty list for skills and projects.
+    print("Details:", candidate["details"])
 
-Return strictly structured JSON following
-this schema:
 
-{schema}
-"""
 
-message_system = {
-    "role": "system",
-    "content": system_prompt
-}
+# Export Results to CSV
 
+csv_file = "resume_evaluation_results.csv"
 
-prompt = f"""
-Extract candidate information from this resume.
+with open(csv_file, "w", newline="", encoding="utf-8") as file:
 
-Resume Content:
+    writer = csv.writer(file)
 
-{resume_text}
-"""
+    # Header
+    writer.writerow([
+        "Resume Name",
+        "Matching Score",
+        "Evaluation Details"
+    ])
 
-message = {
-    "role": role,
-    "content": prompt
-}
+    # Candidate records
+    for candidate in all_results:
 
-messages = [message_system, message]
+        writer.writerow([
+            candidate["file_name"],
+            candidate["score"],
+            json.dumps(candidate["details"])
+        ])
 
-
-response = client.chat.completions.create(
-    model=model,
-    messages=messages,
-    response_format=response_format,
-    temperature=0
-)
-
-print("\n========== RESUME EXTRACTION ==========")
-
-answer = response.choices[0].message.content
-
-print(answer)
-
-
-# 8. Convert JSON into Resume Object
-
-raw_json = answer
-
-data_file = json.loads(raw_json)
-
-resume = Resume(**data_file)
-
-
-print("\n========== EXTRACTED RESUME DETAILS ==========")
-
-print("Name:", resume.candidate_name)
-print("Email:", resume.email)
-print("Phone:", resume.phone_number)
-print("Education:", resume.education)
-print("Experience:", resume.experience_years)
-
-print("Skills:", resume.skills)
-print("Projects:", resume.projects)
-
-
-# 9. SECOND GROQ API CALL
-#    Match Resume Against HR
-
-system_prompt = f"""
-You are an expert HR resume matching assistant.
-
-Compare the candidate resume against HR requirements.
-
-Instructions:
-
-1. Identify matched skills.
-2. Identify missing skills.
-3. Match skills based on their actual meaning.
-4. Check whether candidate experience meets
-   minimum experience requirements.
-5. Check whether candidate education matches
-   the required education.
-6. Check whether candidate projects are relevant
-   to the required projects.
-7. Do not invent information.
-8. Do not mark missing skills as matched.
-
-Return strictly structured JSON following
-this schema:
-
-{match_schema}
-"""
-
-message_system = {
-    "role": "system",
-    "content": system_prompt
-}
-
-
-prompt = f"""
-Compare the following candidate resume
-with the HR requirements.
-
-Candidate Resume:
-
-{resume.model_dump_json()}
-
-HR Requirements:
-
-{hr.model_dump_json()}
-
-Find matched and missing information.
-"""
-
-message = {
-    "role": role,
-    "content": prompt
-}
-
-messages = [message_system, message]
-
-
-response = client.chat.completions.create(
-    model=model,
-    messages=messages,
-    response_format=response_format,
-    temperature=0
-)
-
-
-print("\n========== RESUME MATCHING ==========")
-
-answer = response.choices[0].message.content
-
-#print(answer)
-
-
-# 10. Convert JSON into MatchResult
-
-raw_json = answer
-
-data_file = json.loads(raw_json)
-
-result = MatchResult(**data_file)
-
-
-# 11. Calculate Matching Percentage
-
-total_skills = len(hr.required_skills)
-
-if total_skills > 0:
-
-    skill_score = (
-        len(result.matched_skills) / total_skills
-    ) * 60
-
-else:
-    skill_score = 0
-
-
-experience_score = (
-    20 if result.experience_match else 0
-)
-
-education_score = (
-    10 if result.education_match else 0
-)
-
-project_score = (
-    10 if result.project_match else 0
-)
-
-
-matching_percentage = (
-    skill_score
-    + experience_score
-    + education_score
-    + project_score
-)
-
-
-# 12. Determine Matching Status
-
-if matching_percentage >= 70:
-    status = "Matching"
-
-else:
-    status = "Not Matching"
-
-# 13. Final Output
-
-
-print("\n FINAL MATCHING RESULT ")
-
-print("Candidate:", resume.candidate_name)
-
-print("Matched Skills:", result.matched_skills)
-
-print("Missing Skills:", result.missing_skills)
-
-print("Experience Match:", result.experience_match)
-
-print("Education Match:", result.education_match)
-
-print("Project Match:", result.project_match)
-
-print(
-    "Matching Percentage:",
-    round(matching_percentage, 2),
-    "%"
-)
-
-print("Final Status:", status)
-
-print("**************************************")
+print("\nCSV file generated successfully!")
+print("File:", csv_file)
