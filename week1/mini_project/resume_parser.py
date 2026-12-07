@@ -7,11 +7,7 @@ from pydantic import BaseModel
 from groq import Groq
 from dotenv import load_dotenv
 import fitz
-
-
-# ----------------------------------
 # 1. Load API Key
-# ----------------------------------
 
 load_dotenv()
 
@@ -23,19 +19,16 @@ if not my_api_key:
     )
 
 
-# ----------------------------------
+
+
 # 2. Initialize Groq Client
-# ----------------------------------
 
 client = Groq(api_key=my_api_key)
 
 model = "openai/gpt-oss-120b"
 role = "user"
 
-
-# ----------------------------------
 # 3. Create Pydantic Models
-# ----------------------------------
 
 class HRRequirements(BaseModel):
     required_skills: list[str]
@@ -62,9 +55,7 @@ class MatchResult(BaseModel):
     project_match: bool
 
 
-# ----------------------------------
 # 4. Create HR Requirements
-# ----------------------------------
 
 hr_data = {
     "required_skills": [
@@ -84,9 +75,7 @@ hr_data = {
 hr = HRRequirements(**hr_data)
 
 
-# ----------------------------------
 # 5. Generate JSON Schemas
-# ----------------------------------
 
 schema = Resume.model_json_schema()
 
@@ -96,11 +85,7 @@ response_format = {
     "type": "json_object"
 }
 
-
-# ----------------------------------
 # 6. Read Resume PDF
-# ----------------------------------
-
 resume_path = Path(
     r"C:\Users\Samarth\AI_Engineer\week1\mini_project\Samarth_Ghare_AI_Engineer_Resume.pdf"
 )
@@ -120,10 +105,9 @@ for page in document:
 document.close()
 
 
-# ==================================
 # 7. FIRST GROQ API CALL
 #    Extract Resume Information
-# ==================================
+
 
 system_prompt = f"""
 You are an expert resume information extraction system.
@@ -186,9 +170,7 @@ answer = response.choices[0].message.content
 print(answer)
 
 
-# ----------------------------------
 # 8. Convert JSON into Resume Object
-# ----------------------------------
 
 raw_json = answer
 
@@ -209,10 +191,8 @@ print("Skills:", resume.skills)
 print("Projects:", resume.projects)
 
 
-# ==================================
 # 9. SECOND GROQ API CALL
 #    Match Resume Against HR
-# ==================================
 
 system_prompt = f"""
 You are an expert HR resume matching assistant.
@@ -283,9 +263,7 @@ answer = response.choices[0].message.content
 #print(answer)
 
 
-# ----------------------------------
 # 10. Convert JSON into MatchResult
-# ----------------------------------
 
 raw_json = answer
 
@@ -294,9 +272,7 @@ data_file = json.loads(raw_json)
 result = MatchResult(**data_file)
 
 
-# ==================================
 # 11. Calculate Matching Percentage
-# ==================================
 
 total_skills = len(hr.required_skills)
 
@@ -331,9 +307,7 @@ matching_percentage = (
 )
 
 
-# ----------------------------------
 # 12. Determine Matching Status
-# ----------------------------------
 
 if matching_percentage >= 70:
     status = "Matching"
@@ -341,12 +315,10 @@ if matching_percentage >= 70:
 else:
     status = "Not Matching"
 
-
-# ----------------------------------
 # 13. Final Output
-# ----------------------------------
 
-print("\n========== FINAL MATCHING RESULT ==========")
+
+print("\n FINAL MATCHING RESULT ")
 
 print("Candidate:", resume.candidate_name)
 
